@@ -4,6 +4,8 @@ import time
 
 path = "/var/log/auth.log"
 
+count = []
+
 with open(path, "r") as file:
     file.seek(0,2)
     
@@ -13,14 +15,12 @@ with open(path, "r") as file:
         if not line:
             time.sleep(1)
             continue
-        else:
-            line = line.split()
-            if 'Disconnecting' in line:
-                user_index = line.index('user')
-                user_name = line[user_index + 1]
-                ip = line[user_index + 2]
+        
+        if 'pam_unix(sshd:auth): authentication failure' in line:
 
-                print(f"Failed logins by {user_name} from IP {ip}")
+            print(f"SSH authentication failure detected")
+
+            print(line)
 
             
         
