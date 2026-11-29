@@ -3,8 +3,9 @@ import requests
 import time
 
 path = "/var/log/auth.log"
-
 count = []
+user = ""
+ip = ""
 
 with open(path, "r") as file:
     file.seek(0,2)
@@ -18,9 +19,15 @@ with open(path, "r") as file:
         
         if 'pam_unix(sshd:auth): authentication failure' in line:
 
-            print(f"SSH authentication failure detected")
+            parts = line.split()
 
-            print(line)
+            for item in parts:
+                if item.startswith('user='):
+                    user = item.split("=")[1]
 
+                elif item.startswith('rhost='):
+                    ip = item.split("=")[1]
+
+            print(f"Failed login by {user} from IP {ip}")
             
         
