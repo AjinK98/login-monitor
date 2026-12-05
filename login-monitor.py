@@ -75,13 +75,28 @@ with open(path, "r") as file:
                         "Authorization": f"Bearer {api_token}"
                     }
 
-                    response = requests.post(
-                        api_url,
-                        json=payload,
-                        headers=headers,
-                        timeout=10
-                    )
+                    try:
+                        response = requests.post(
+                            api_url,
+                            json=payload,
+                            headers=headers,
+                            timeout=10
+                        )
 
-                    print("API Status:", response.status_code)
+                        response.raise_for_status()
 
-                    last_alert_time[ip] = current_time
+                        print("Email alert sent successfully")
+
+                        last_alert_time[ip] = current_time
+
+                    except requests.exceptions.Timeout:
+                        print("Error: API request timed out")
+
+                    except requests.exceptions.ConnectionError:
+                        print("Error: Could not connect to API")
+
+                    except requests.exceptions.HTTPError:
+                        print("API returned an error:", response.status_code)
+
+                    except requests.exceptions.RequestException as e:
+                        print("Request error:", str(e))
