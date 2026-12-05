@@ -3,9 +3,16 @@ import configparser
 import requests
 import time
 
-path = "/var/log/auth.log"
+config = configparser.ConfigParser()
+config.read("config.ini")
 
-count = []
+path = config.get("settings", "log_path")
+recipient = config.get("settings", "recipient_email")
+api_url = config.get("settings", "api_url")
+api_token = config.get("settings", "api_token")
+
+attempts = {}
+last_alert_time = {}
 
 with open(path, "r") as file:
     file.seek(0, 2)
@@ -31,20 +38,50 @@ with open(path, "r") as file:
                 if item.startswith("rhost="):
                     ip = item.split("=")[1]
 
-            count.append(time.time())
+            if not ip:
+                continue
+
+            if ip not in attempts:
+                attempts[ip] = []
+
+            attempts[ip].append(time.time())
 
             current_time = time.time()
 
-            new_count = []
-
-            for timestamp in count:
-                if current_time - timestamp <= 10:
-                    new_count.append(timestamp)
-
-            count = new_count
+            attempts[ip] = [
+                timestamp for timestamp in attempts[ip]
+                if current_time - timestamp <= 10
+            ]
 
             print(f"Failed login by {user} from IP {ip}")
-            print("Attempts in last 10 seconds:", len(count))
+            print("Attempts in last 10 seconds:", len(attempts[ip]))
 
-            if len(count) >= 3:
-                print("WARNING: 3 failed login attempts detected!")
+            if len(attempts[ip]) >= 3:
+
+                if ip not in last_alert_time:
+                    last_alert_time[ip] = 0
+
+                if current_time - last_alert_time[ip] >= 60:
+
+                    print("WARNING: 3 failed login attempts detected!")
+
+                    payload = {
+                        "recipient": recipient,
+                        "subject": "SSH Security Alert",
+                        "message": f"Three failed SSH login attempts detected from IP {ip}. Username: {user}"
+                    }
+
+                    headers = {
+                        "Authorization": f"Bearer {api_token}"
+                    }
+
+                    response = requests.post(
+                        api_url,
+                        json=payload,
+                        headers=headers,
+                        timeout=10
+                    )
+
+                    print("API Status:", response.status_code)
+
+                    last_alert_time[ip] = current_time
