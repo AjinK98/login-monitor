@@ -10,6 +10,7 @@ path = config.get("settings", "log_path")
 recipient = config.get("settings", "recipient_email")
 api_url = config.get("settings", "api_url")
 api_token = config.get("settings", "api_token")
+attempt_window = config.getint("settings", "attempt_window")
 
 attempts = {}
 last_alert_time = {}
@@ -50,11 +51,14 @@ with open(path, "r") as file:
 
             attempts[ip] = [
                 timestamp for timestamp in attempts[ip]
-                if current_time - timestamp <= 10
+                if current_time - timestamp <= attempt_window
             ]
 
             print(f"Failed login by {user} from IP {ip}")
-            print("Attempts in last 10 seconds:", len(attempts[ip]))
+            print(
+                f"Attempts in last {attempt_window} seconds:",
+                len(attempts[ip])
+            )
 
             if len(attempts[ip]) >= 3:
 
@@ -96,7 +100,10 @@ with open(path, "r") as file:
                         print("Error: Could not connect to API")
 
                     except requests.exceptions.HTTPError:
-                        print("API returned an error:", response.status_code)
+                        print(
+                            "API returned an error:",
+                            response.status_code
+                        )
 
                     except requests.exceptions.RequestException as e:
                         print("Request error:", str(e))
