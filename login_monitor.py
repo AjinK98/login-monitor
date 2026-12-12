@@ -2,6 +2,8 @@
 import configparser
 import requests
 import time
+import re
+import socket
 
 config = configparser.ConfigParser()
 config.read("config.ini")
@@ -12,8 +14,16 @@ api_url = config.get("settings", "api_url")
 api_token = config.get("settings", "api_token")
 attempt_window = config.getint("settings", "attempt_window")
 
+# Identify the server generating the alert.
+hostname = socket.gethostname()
+
 attempts = {}
 last_alert_time = {}
+
+# Detect individual failed SSH password authentication attempts.
+failed_login_pattern = re.compile(
+    r"Failed password for (?:invalid user )?(.+?) from (\S+)"
+)
 
 with open(path, "r") as file:
     file.seek(0, 2)
@@ -25,85 +35,84 @@ with open(path, "r") as file:
             time.sleep(1)
             continue
 
-        if 'pam_unix(sshd:auth): authentication failure' in line:
+        match = failed_login_pattern.search(line)
 
-            parts = line.split()
+        if not match:
+            continue
 
-            user = None
-            ip = None
+        user = match.group(1)
+        ip = match.group(2)
 
-            for item in parts:
-                if item.startswith("user="):
-                    user = item.split("=")[1]
+        current_time = time.time()
 
-                if item.startswith("rhost="):
-                    ip = item.split("=")[1]
+        if ip not in attempts:
+            attempts[ip] = []
 
-            if not ip:
-                continue
+        attempts[ip].append(current_time)
 
-            if ip not in attempts:
-                attempts[ip] = []
+        attempts[ip] = [
+            timestamp for timestamp in attempts[ip]
+            if current_time - timestamp <= attempt_window
+        ]
 
-            attempts[ip].append(time.time())
+        print(f"Failed password login by {user} from IP {ip}")
+        print(
+            f"Attempts in last {attempt_window} seconds:",
+            len(attempts[ip])
+        )
 
-            current_time = time.time()
+        if len(attempts[ip]) >= 3:
 
-            attempts[ip] = [
-                timestamp for timestamp in attempts[ip]
-                if current_time - timestamp <= attempt_window
-            ]
+            if ip not in last_alert_time:
+                last_alert_time[ip] = 0
 
-            print(f"Failed login by {user} from IP {ip}")
-            print(
-                f"Attempts in last {attempt_window} seconds:",
-                len(attempts[ip])
-            )
+            if current_time - last_alert_time[ip] >= 60:
 
-            if len(attempts[ip]) >= 3:
+                print("WARNING: 3 failed password attempts detected!")
 
-                if ip not in last_alert_time:
-                    last_alert_time[ip] = 0
+                payload = {
+                    "recipient": recipient,
+                    "subject": f"SSH Security Alert - {hostname}",
+                    "message": (
+                        "Three failed SSH password authentication "
+                        "attempts detected.\n\n"
+                        f"Hostname: {hostname}\n"
+                        f"Source IP: {ip}\n"
+                        f"Username: {user}\n"
+                        f"Detection Window: {attempt_window} seconds"
+                    )
+                }
 
-                if current_time - last_alert_time[ip] >= 60:
+                headers = {
+                    "Authorization": f"Bearer {api_token}"
+                }
 
-                    print("WARNING: 3 failed login attempts detected!")
+                try:
+                    response = requests.post(
+                        api_url,
+                        json=payload,
+                        headers=headers,
+                        timeout=10
+                    )
 
-                    payload = {
-                        "recipient": recipient,
-                        "subject": "SSH Security Alert",
-                        "message": f"Three failed SSH login attempts detected from IP {ip}. Username: {user}"
-                    }
+                    response.raise_for_status()
 
-                    headers = {
-                        "Authorization": f"Bearer {api_token}"
-                    }
+                    print("Email alert sent successfully")
 
-                    try:
-                        response = requests.post(
-                            api_url,
-                            json=payload,
-                            headers=headers,
-                            timeout=10
-                        )
+                    last_alert_time[ip] = current_time
 
-                        response.raise_for_status()
+                except requests.exceptions.Timeout:
+                    print("Error: API request timed out")
 
-                        print("Email alert sent successfully")
+                except requests.exceptions.ConnectionError:
+                    print("Error: Could not connect to API")
 
-                        last_alert_time[ip] = current_time
+                except requests.exceptions.HTTPError:
+                    print(
+                        "API returned an error:",
+                        response.status_code
+                    )
 
-                    except requests.exceptions.Timeout:
-                        print("Error: API request timed out")
+                except requests.exceptions.RequestException as e:
+                    print("Request error:", str(e))
 
-                    except requests.exceptions.ConnectionError:
-                        print("Error: Could not connect to API")
-
-                    except requests.exceptions.HTTPError:
-                        print(
-                            "API returned an error:",
-                            response.status_code
-                        )
-
-                    except requests.exceptions.RequestException as e:
-                        print("Request error:", str(e))
