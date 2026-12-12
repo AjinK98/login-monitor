@@ -1,14 +1,17 @@
 # AWS Login Monitor
 
-A lightweight Python-based SSH security monitoring tool for Linux servers. It monitors SSH authentication logs, detects repeated failed login attempts, and automatically sends email alerts through AWS API Gateway, AWS Lambda, and Amazon SES.
+A lightweight Python-based SSH security monitoring tool for Linux servers. It monitors SSH authentication logs, detects repeated failed password authentication attempts, and automatically sends email alerts through AWS API Gateway, AWS Lambda, and Amazon SES.
 
 ## Features
 
 - Monitors SSH authentication logs in real time.
-- Detects repeated failed SSH login attempts.
-- Tracks failed attempts by source IP address.
+- Detects failed SSH password authentication attempts.
+- Detects password failures involving invalid usernames.
+- Tracks failed attempts separately by source IP address.
 - Configurable detection time window.
-- Sends email alerts automatically through AWS SES.
+- Sends automatic email alerts through AWS SES.
+- Includes server hostname in email alerts for easy identification.
+- Applies a 60-second alert cooldown per source IP after a successful alert.
 - Runs as a background systemd service.
 - Automatically starts after server reboot.
 - Supports Debian-based and RHEL-based Linux distributions.
@@ -16,10 +19,10 @@ A lightweight Python-based SSH security monitoring tool for Linux servers. It mo
 
 ## How It Works
 
-The application monitors Linux authentication logs and sends an alert when three failed SSH authentication attempts are detected from the same IP address within the configured time window.
+The application monitors Linux SSH authentication logs and sends an email alert when three failed password authentication attempts are detected from the same IP address within the configured time window.
 
 ```text
-Linux Authentication Logs
+Linux SSH Authentication Logs
           |
           v
     Python Login Monitor
@@ -37,10 +40,31 @@ Linux Authentication Logs
      Recipient Email
 ```
 
-**Detection logic:**
-- Three failed SSH authentication attempts from the same IP address.
+### Detection Logic
+
+- Detects individual failed SSH password authentication events.
+- Counts three failed attempts from the same source IP address.
 - Attempts must occur within the configured detection window.
+- Each source IP address is tracked independently.
 - A 60-second alert cooldown is applied per IP address after a successful alert.
+- Includes the server hostname, source IP, username, and detection window in the email notification.
+
+### Authentication Scope
+
+AWS Login Monitor is specifically designed to monitor failed SSH password authentication attempts.
+
+**Supported:**
+- Failed password authentication.
+- Failed password authentication involving invalid usernames.
+
+**Not supported:**
+- Failed public-key authentication.
+- Successful SSH logins.
+- General SSH connection failures or connection closures.
+
+Public-key authentication can remain enabled on the server. The application does not modify SSH authentication settings.
+
+Note: Password authentication must be enabled for password-based login attempts to occur. On servers configured exclusively for public-key authentication, this monitor will not detect failed key-based authentication attempts.
 
 ## Supported Operating Systems
 
@@ -64,6 +88,7 @@ The installer automatically detects the distribution and selects the appropriate
 Before installation, ensure that:
 
 - You have root or sudo access to the Linux server.
+- SSH password authentication is enabled if you intend to monitor password failures.
 - SSH authentication logging is enabled.
 - The appropriate authentication log file exists.
 - The server has internet connectivity.
@@ -117,7 +142,7 @@ Enter the email address where security alerts should be delivered.
 
 **Failed login detection window**
 
-Enter the time window, in seconds, within which the failed login attempts should be counted.
+Enter the time window, in seconds, within which failed password authentication attempts should be counted.
 
 For example:
 
@@ -169,6 +194,29 @@ attempt_window = 30
 The actual log path depends on the detected Linux distribution.
 
 The configuration file is protected with restricted permissions.
+
+## Email Alert Example
+
+When the detection threshold is reached, the application sends an email containing the following information.
+
+**Subject:**
+
+```text
+SSH Security Alert - server-hostname
+```
+
+**Message:**
+
+```text
+Three failed SSH password authentication attempts detected.
+
+Hostname: server-hostname
+Source IP: 192.168.1.100
+Username: root
+Detection Window: 30 seconds
+```
+
+The hostname is retrieved automatically from the monitored Linux server.
 
 ## Managing the Service
 
@@ -224,17 +272,17 @@ enabled
 
 ## Testing
 
-You can test the monitoring functionality by generating failed SSH authentication attempts.
+You can test the monitoring functionality by generating failed SSH password authentication attempts in a controlled environment.
 
-For example, from the monitored server:
+For example:
 
 ```bash
-ssh invaliduser@localhost
+ssh testuser@localhost
 ```
 
 Enter an incorrect password when prompted.
 
-Repeat this until three failed attempts have been generated within your configured detection window.
+Repeat this until three failed password attempts have been generated within your configured detection window.
 
 Check the application logs:
 
@@ -242,11 +290,25 @@ Check the application logs:
 sudo journalctl -u login-monitor -f
 ```
 
-When the threshold is reached, you should see an alert message and, if the AWS API request succeeds, a confirmation that the email was sent.
+When the threshold is reached, you should see:
+
+```text
+Failed password login by testuser from IP 127.0.0.1
+Attempts in last 30 seconds: 1
+
+Failed password login by testuser from IP 127.0.0.1
+Attempts in last 30 seconds: 2
+
+Failed password login by testuser from IP 127.0.0.1
+Attempts in last 30 seconds: 3
+
+WARNING: 3 failed password attempts detected!
+Email alert sent successfully
+```
 
 Check the configured recipient's inbox for the security notification.
 
-**Note:** Avoid testing with an actual production account. Use a test username and a controlled environment.
+**Note:** This test requires password authentication to be enabled on the SSH server. Avoid testing with actual production accounts. Use a test username and a controlled environment.
 
 ## Uninstallation
 
@@ -302,7 +364,7 @@ Check the following:
 
 ### SSH authentication log not found
 
-Verify the expected log file:
+Verify the expected log file.
 
 Debian-based systems:
 
@@ -317,6 +379,15 @@ ls -l /var/log/secure
 ```
 
 Ensure SSH authentication logging is configured correctly.
+
+### No failed password attempts detected
+
+Check the following:
+
+- Confirm that SSH password authentication is enabled.
+- Verify that the correct authentication log is being monitored.
+- Generate controlled failed password attempts.
+- Check the application logs.
 
 ### API authentication failure
 
@@ -342,6 +413,7 @@ sudo systemctl restart login-monitor
 - The application runs as root because it needs to read system authentication logs.
 - The API validates requests using a shared Bearer token.
 - Do not expose the API token in public repositories, screenshots, logs, or support requests.
+- The application does not modify SSH authentication settings.
 
 ## Project Structure
 
@@ -351,6 +423,7 @@ login-monitor/
 ├── uninstall.sh
 ├── login_monitor.py
 ├── requirements.txt
+├── README.md
 ├── .gitignore
 └── .api_token          # Local file; not committed
 ```
@@ -358,7 +431,7 @@ login-monitor/
 ## Technologies Used
 
 - Python 3
-- Linux authentication logs
+- Linux SSH authentication logs
 - systemd
 - Bash scripting
 - AWS API Gateway
@@ -367,9 +440,10 @@ login-monitor/
 
 ## License
 
-Add your preferred open-source license here before publishing the project.
+Add your preferred open-source license before distributing the project.
 
 ---
 
-**AWS Login Monitor**  
-Automated SSH failed-login monitoring and email alerting for Linux servers.
+**AWS Login Monitor**
+
+Automated SSH failed-password detection and email alerting for Linux servers using AWS services.
